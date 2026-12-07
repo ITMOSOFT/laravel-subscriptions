@@ -1,22 +1,60 @@
 # Changelog
 
-## Unreleased — Phase 5C Stripe webhook reconciliation
+All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 
-- Added a Stripe subscription webhook handler that reuses the Payments package's timestamped signature verifier.
-- Added idempotent handling for PaymentIntent succeeded, payment_failed, processing and requires_action events.
-- Correlate webhook events using Stripe `subscription_id` and `billing_attempt_id` metadata.
-- Reconcile local payment ledger entries only through the Payments `PaymentManager` API.
-- Validate captured amount, currency, PaymentIntent reference and local ledger linkage before marking an attempt successful.
-- Retain unmatched events for manual correlation and store only an allowlisted webhook payload.
-- Prevent late or competing billing attempts from advancing a changed subscription period automatically.
-- Added feature tests for successful reconciliation, duplicate delivery, failures, amount mismatch and invalid signatures.
+## [1.4.0] - 2026-12-07
 
-All notable changes to `itmosoft/laravel-subscriptions` are documented in this file.
+### Added
+- Stripe SetupIntent creation for subscription customers.
+- Off-session card setup using `usage=off_session`.
+- Pending SetupIntent tracking in subscription metadata.
+- Cancellation of pending SetupIntents.
+- Listing of Stripe card PaymentMethods attached to the subscription customer.
+- Removal of the currently saved PaymentMethod after server-side customer ownership verification.
+- Verified handling of `setup_intent.succeeded` and `setup_intent.setup_failed`.
+- Server-side PaymentMethod retrieval before saving the payment-method reference.
+- Duplicate event protection through the existing subscription billing webhook inbox.
+- `StripeSetupResult` DTO for SetupIntent creation results.
+
+### Security
+- Derive the Stripe customer reference from the persisted subscription rather than browser input.
+- Persist a saved PaymentMethod only after a valid Stripe webhook, pending SetupIntent correlation, and server-side ownership/type checks.
+- Restrict detach operations to the payment method currently saved on the subscription.
+- Keep Stripe API requests outside database transactions; lock and recheck local subscription state before persisting.
+
+### Compatibility
+- PHP 8.3+
+- Laravel 12 and 13.
+- Requires a compatible `itmosoft/laravel-payments` implementation containing the Phase 6A SetupIntent and PaymentMethod APIs for saved-card functionality.
+- No new database migration is required for Phase 6B.
+
+### Validation
+- Composer validation passed.
+- PHP syntax checks passed.
+- PHPUnit: 25 tests passed, 65 assertions.
+- Dedicated Phase 6B end-to-end integration scenarios should be added and run separately; the above suite result does not claim those scenarios were covered.
+
+## [1.3.0] - 2026-12-07
+
+### Added
+- Stripe PaymentIntent webhook reconciliation.
+- Stripe webhook signature verification using the Payments package verifier.
+- Successful and failed recurring payment reconciliation.
+- Payment ledger capture through `laravel-payments`.
+- Subscription billing-attempt correlation using Stripe metadata.
+- Duplicate webhook event protection.
+- Manual reconciliation handling for unmatched events and conflicting payment states.
+- Protection against incorrect subscription period advancement.
+
+### Improved
+- Reuse the existing subscription billing webhook inbox.
+- Validate Stripe customer, payment method, amount, currency, and PaymentIntent references.
+- Preserve package boundaries between Payments and Subscriptions.
 
 ## [1.2.0] - 2026-12-07
 
 ### Added
-- Stripe PaymentIntent webhook reconciliation.
+- Stripe PaymentIntent webhook reconciliation foundation.
 - Stripe webhook event deduplication.
 - Successful and failed subscription payment reconciliation.
 - Handling for processing and action-required payments.
@@ -24,7 +62,7 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented in this f
 - Protection against concurrent billing attempts.
 - Subscription billing period reconciliation.
 
-## [1.1.0] - Unreleased
+## [1.1.0] - 2026-12-03
 
 ### Added
 - Provider customer, subscription and payment-method references.
@@ -52,12 +90,6 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented in this f
 - PHP 8.3+
 - Laravel 12 and Laravel 13.
 
-### Important Notes
-- Applications must configure and bind a `SubscriptionPaymentCollector` implementation.
-- Stripe recurring collection requires a saved Stripe customer and reusable payment method.
-- Currencies with more than two fraction digits remain blocked by the current Payments ledger precision limitation.
-- Provider webhook signature verification and provider-specific webhook reconciliation remain application integration responsibilities.
-
 ## [1.0.2] - 2026-11-25
 
 ### Fixed
@@ -82,4 +114,3 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented in this f
 - Subscriber subscriptions.
 - Subscription lifecycle operations.
 - Subscription status history.
-
