@@ -6,24 +6,24 @@ Gateway-agnostic subscription plans, lifecycle management, payment-confirmed rec
 
 - PHP 8.3+
 - Laravel 12 or 13
-- A database supported by Laravel migrations
-- `itmosoft/laravel-money`
-- `itmosoft/laravel-payments`
+- `itmosoft/laravel-money:^1.0.2`
+- `itmosoft/laravel-payments:^1.2` (Stripe SetupIntent and PaymentMethod APIs are available in Payments v1.3.0+)
 
-> **Stripe saved-payment-method compatibility:** The SetupIntent and saved-card features in this package require the Stripe SetupIntent and PaymentMethod APIs from the Payments Phase 6A implementation. The published `itmosoft/laravel-payments` v1.2.0 does not include those methods. Use a Payments release that includes Phase 6A before calling the saved-payment-method APIs. Do not assume that the broad Composer constraint alone guarantees those methods exist.
-
-## Installation
+## Installation and upgrade
 
 ```bash
 composer require itmosoft/laravel-subscriptions
+composer update itmosoft/laravel-payments
 php artisan vendor:publish --tag=subscriptions-config
 php artisan vendor:publish --tag=subscriptions-migrations
 php artisan migrate
 ```
 
+The existing Composer constraint `^1.2` accepts Payments `1.3.0`; no dependency-constraint change is required for Phase 6A.
+
 ## Subscription lifecycle
 
-Plans store `amount` as an integer in minor currency units. Subscribers must be persisted Eloquent models.
+Plans store amounts as integer minor currency units. Subscribers must be persisted Eloquent models.
 
 ```php
 use ItmoSoft\Subscriptions\Models\SubscriptionPlan;
@@ -39,208 +39,86 @@ $plan = SubscriptionPlan::create([
     'is_active' => true,
 ]);
 
-$subscription = app(SubscriptionManager::class)->start(
-    $user,
-    $plan,
-    now()->addDays(14),
-);
+$subscription = app(SubscriptionManager::class)->start($user, $plan, now()->addDays(14));
 ```
 
 ## Payment-confirmed recurring billing
 
-The package provides a `SubscriptionPaymentCollector` contract. Bind an implementation that calls the selected provider and records the resulting payment through `itmosoft/laravel-payments` before returning a successful result.
+Bind an implementation of `SubscriptionPaymentCollector` that collects through the selected provider and records the result through `itmosoft/laravel-payments`. A subscription period advances only after a confirmed successful collection with matching amount, currency, and local payment-ledger reference.
 
-```php
-use ItmoSoft\Subscriptions\Contracts\SubscriptionPaymentCollector;
-use ItmoSoft\Subscriptions\DTO\BillingResult;
-use ItmoSoft\Subscriptions\Models\Subscription;
-use ItmoSoft\Subscriptions\Models\SubscriptionBillingAttempt;
-
-final class AppSubscriptionPaymentCollector implements SubscriptionPaymentCollector
-{
-    public function collect(
-        Subscription $subscription,
-        SubscriptionBillingAttempt $attempt,
-        array $context = [],
-    ): BillingResult {
-        // Call the configured provider using $attempt->idempotency_key.
-        // Record the verified result through the Payments package.
-        // Never return successful=true before collection is confirmed.
-
-        return new BillingResult(
-            successful: true,
-            status: 'succeeded',
-            amountMinor: $attempt->amount_minor,
-            currency: $attempt->currency,
-            paymentReference: 'payments:LOCAL_PAYMENT_ID',
-            gatewayReference: 'provider_transaction_reference',
-        );
-    }
-}
-
-// Register in an application service provider:
-$this->app->bind(
-    SubscriptionPaymentCollector::class,
-    AppSubscriptionPaymentCollector::class,
-);
-```
-
-Create and collect a due renewal:
-
-```php
-use ItmoSoft\Subscriptions\Services\SubscriptionBillingManager;
-
-$billing = app(SubscriptionBillingManager::class);
-
-$attempt = $billing->createAttempt(
-    $subscription,
-    'subscription-'.$subscription->id.'-period-'.$subscription->current_period_ends_at->timestamp,
-);
-
-$attempt = $billing->collect($attempt);
-```
-
-Use a deterministic idempotency key for the subscription billing period. Reuse the same attempt and key when recovering an uncertain provider request. For a definitive decline, wait until `next_retry_at`, then create a retry attempt with a fresh provider idempotency key by using `createRetryAttempt()`.
-
-A successful result must contain the exact attempted minor-unit amount, matching currency, and a local Payments ledger reference. Uncertain outcomes, amount/currency mismatches, and missing ledger references are held for manual review. The subscription period advances only after confirmed success, and a repeated successful call does not advance it twice.
+Use deterministic idempotency keys per subscription billing period. Reuse the same attempt and key when recovering an uncertain provider request; use a fresh key for a definitive retry after its retry time.
 
 ## Stripe PaymentIntent webhook reconciliation
 
-`StripeSubscriptionWebhookHandler` verifies Stripe signatures through the Payments package verifier and reconciles PaymentIntent events against subscription billing attempts.
-
-Supported event types include:
-
-- `payment_intent.succeeded`
-- `payment_intent.payment_failed`
-- `payment_intent.processing`
-- `payment_intent.requires_action`
-
-The handler correlates events through the `subscription_id` and `billing_attempt_id` metadata, validates the payment and ledger references, and uses the existing webhook inbox for duplicate detection.
-
-See [`docs/PHASE_05C_STRIPE_WEBHOOKS.md`](docs/PHASE_05C_STRIPE_WEBHOOKS.md) for route integration and operational details.
+`StripeSubscriptionWebhookHandler` verifies Stripe signatures using the Payments package verifier and reconciles PaymentIntent events against subscription billing attempts. It uses the existing webhook inbox for duplicate detection and validates subscription metadata, amount, currency, customer, payment method, and local payment-ledger references.
 
 ## Stripe SetupIntents and saved payment methods
 
-Version 1.4.0 adds subscription-facing saved-card management. The package uses the existing provider customer and payment-method reference fields; no additional migration is required.
+Subscriptions v1.4.0 adds subscription-level saved-card management and uses the Stripe APIs introduced in `itmosoft/laravel-payments` v1.3.0.
 
 ### Begin card setup
 
-The subscription must already be persisted and have a Stripe customer reference saved in `provider_customer_reference`.
+The subscription must be persisted and have a Stripe customer reference in `provider_customer_reference`.
 
 ```php
 use ItmoSoft\Subscriptions\Services\StripeSubscriptionPaymentMethodManager;
 
 $methods = app(StripeSubscriptionPaymentMethodManager::class);
-
 $setup = $methods->beginSetup($subscription);
-
-// Send this value to the authenticated frontend Stripe.js flow.
-// Do not log or expose it to unrelated users.
 $clientSecret = $setup->gatewayResult->data['client_secret'] ?? null;
 ```
 
-The SetupIntent is created with `usage=off_session` and `payment_method_types=['card']`. Its identifier is stored as pending subscription metadata. The customer is read from the persisted subscription, not from browser input.
+The SetupIntent uses `usage=off_session` and `payment_method_types=['card']`. The customer comes from the persisted subscription, not browser input. Only return the client secret to the authenticated customer who owns the subscription; never log it.
 
 ### Handle SetupIntent webhooks
 
-Register an application route that passes the unmodified request body and the `Stripe-Signature` header to the handler:
+Register a route that forwards the unmodified request body and `Stripe-Signature` header to `StripeSubscriptionSetupWebhookHandler`. The handler verifies the signature and handles `setup_intent.succeeded` and `setup_intent.setup_failed`.
 
-```php
-use Illuminate\Http\Request;
-use ItmoSoft\Subscriptions\Services\StripeSubscriptionSetupWebhookHandler;
+A saved payment method is persisted only after the verified webhook matches the pending SetupIntent and server-side retrieval confirms the PaymentMethod ID, card type, and Stripe customer ownership. Duplicate events are recognized through the existing subscription billing webhook inbox.
 
-Route::post('/webhooks/stripe/subscription-setup', function (
-    Request $request,
-    StripeSubscriptionSetupWebhookHandler $handler,
-) {
-    $result = $handler->handle(
-        $request->getContent(),
-        (string) $request->header('Stripe-Signature'),
-    );
-
-    return response()->json(['status' => $result->status]);
-});
-```
-
-Configure the Stripe webhook signing secret in the Payments package configuration. The handler verifies the signature before processing the event and handles:
-
-- `setup_intent.succeeded`
-- `setup_intent.setup_failed`
-
-A saved payment method is persisted only after the verified webhook is correlated to the pending SetupIntent and a server-side PaymentMethod retrieval confirms that it belongs to the subscription's Stripe customer and is a card.
-
-### List and remove saved cards
+### List, remove, and cancel
 
 ```php
 $methods = app(StripeSubscriptionPaymentMethodManager::class);
 
-// The subscription's Stripe customer is used for this request.
-$result = $methods->listSavedPaymentMethods($subscription);
+$savedMethods = $methods->listSavedPaymentMethods($subscription);
 
-// Only the currently saved method on this subscription can be removed.
-$result = $methods->removeSavedPaymentMethod(
+$removed = $methods->removeSavedPaymentMethod(
     $subscription,
     $subscription->provider_payment_method_reference,
 );
+
+$cancelled = $methods->cancelPendingSetup($subscription);
 ```
 
-To cancel an outstanding setup flow:
+Removal is limited to the currently saved method on that subscription and includes server-side customer ownership verification. Canceling a pending setup does not clear or replace the currently saved method.
 
-```php
-$result = app(StripeSubscriptionPaymentMethodManager::class)
-    ->cancelPendingSetup($subscription);
-```
+### Security
 
-### Security requirements
-
-- Authenticate the customer and authorize access to the subscription in your application before invoking these methods.
-- Never trust a browser-supplied Stripe customer ID or PaymentMethod ID as proof of ownership.
-- Do not mark a payment method as saved from a browser redirect or client callback. The verified SetupIntent webhook is authoritative.
+- Authenticate the customer and authorize access to the subscription before invoking these methods.
+- Never trust browser-supplied Stripe customer or PaymentMethod IDs as proof of ownership.
+- A browser redirect or client callback is not proof that a card has been saved; the verified SetupIntent webhook is authoritative.
 - Keep Stripe secret keys and webhook signing secrets server-side.
-- Do not log SetupIntent client secrets or full payment method payloads.
-- Use HTTPS for webhook endpoints and configure the exact webhook signing secret for the endpoint.
+- Do not log SetupIntent client secrets or complete payment-method payloads.
+- Use HTTPS for webhook endpoints and configure the correct endpoint signing secret.
 
 ## Provider references
 
-Subscriptions can store these provider references:
+The package stores external provider references in `provider`, `provider_customer_reference`, `provider_subscription_reference`, and `provider_payment_method_reference`. These are identifiers, not credentials.
 
-- `provider`
-- `provider_customer_reference`
-- `provider_subscription_reference`
-- `provider_payment_method_reference`
+## Scope notes
 
-These are external identifiers, not credentials. Store secrets in your application's secret manager or environment configuration.
-
-## Retry configuration
-
-```php
-// config/subscriptions.php
-'billing' => [
-    'max_attempts' => 5,
-    'retry_delay_minutes' => 60,
-    'max_retry_delay_minutes' => 10080,
-    'processing_lease_minutes' => 10,
-],
-```
-
-The application scheduler or queue worker is responsible for selecting due failed attempts. For a definitive failure, call `createRetryAttempt($failedAttempt, $newIdempotencyKey)` and then `collect()` on the new attempt. For an uncertain outcome, retry the same attempt using the same key. Do not report an unknown provider outcome as a definitive decline.
-
-## Important compatibility and scope notes
-
-- Direct `SubscriptionManager::renew()` is blocked. Use `SubscriptionBillingManager` and a successful payment result.
-- `SubscriptionManager::start()` retains its existing behavior and creates an active subscription immediately when no trial is supplied. Applications requiring an initial charge before activation should implement a separate signup/activation workflow.
-- Plan and billing-attempt amounts are integer minor units. Use `itmosoft/laravel-money` for currency precision and explicit conversion; do not assume every currency has two decimal places.
-- The collector must record the payment through `itmosoft/laravel-payments` and return its local reference.
-- Subscription invoices, proration, metered usage, tax calculation, dunning communications, and automatic scheduler registration are outside this package's current scope.
-- Stripe saved-card methods require a Payments version containing the Phase 6A SetupIntent and PaymentMethod API methods.
+Subscription invoices, proration, metered usage, tax calculation, dunning communications, and automatic scheduler registration are outside this package's current scope. Use the dedicated ITMOSOFT packages for those domains.
 
 ## Tests
 
 ```bash
 composer validate --strict
-composer install
+composer dump-autoload
 composer test
 ```
+
+`tests/Feature/StripeSubscriptionSetupIntegrationTest.php` exercises the Phase 6B saved-card workflow using a dedicated fake gateway that explicitly implements the Phase 6A Stripe methods. The production `PaymentGateway` interface remains unchanged.
 
 ## License
 

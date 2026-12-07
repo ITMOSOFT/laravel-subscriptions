@@ -2,6 +2,21 @@
 
 All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 
+## [1.4.1] - Unreleased
+
+### Added
+- Dedicated Stripe SetupIntent and saved-payment-method integration tests.
+- Coverage for persisted customer sourcing, invalid provider/customer guards, successful and failed SetupIntent webhooks, server-side PaymentMethod ownership, duplicate webhook handling, saved-method listing/removal, and pending setup cancellation.
+- A test-only Stripe gateway fake that exposes the Phase 6A methods without changing the stable `PaymentGateway` interface.
+
+### Fixed
+- Integration tests now use a fake with the same Stripe-specific method surface as the concrete Stripe gateway instead of mocking only the narrower `PaymentGateway` interface.
+- Removed Mockery from the new integration suite to avoid mock cleanup and test-handler leakage.
+
+### Compatibility
+- Requires `itmosoft/laravel-payments` v1.3.0 or later for Stripe SetupIntent and PaymentMethod features.
+- The existing `^1.2` Composer constraint accepts Payments v1.3.0.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added
@@ -29,10 +44,8 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 - No new database migration is required for Phase 6B.
 
 ### Validation
-- Composer validation passed.
-- PHP syntax checks passed.
-- PHPUnit: 25 tests passed, 65 assertions.
-- Dedicated Phase 6B end-to-end integration scenarios should be added and run separately; the above suite result does not claim those scenarios were covered.
+- Existing package suite: 25 tests passed, 65 assertions.
+- Dedicated Phase 6B scenarios are added in the unreleased 1.4.1 test work.
 
 ## [1.3.0] - 2026-12-07
 
