@@ -6,6 +6,8 @@ use Illuminate\Support\ServiceProvider;
 use ItmoSoft\Subscriptions\Services\SubscriptionBillingManager;
 use ItmoSoft\Subscriptions\Services\SubscriptionManager;
 use ItmoSoft\Subscriptions\Services\StripeSubscriptionWebhookHandler;
+use ItmoSoft\Subscriptions\Services\StripeSubscriptionPaymentMethodManager;
+use ItmoSoft\Subscriptions\Services\StripeSubscriptionSetupWebhookHandler;
 
 class SubscriptionsServiceProvider extends ServiceProvider
 {
@@ -16,6 +18,8 @@ class SubscriptionsServiceProvider extends ServiceProvider
         $this->app->alias('subscriptions', SubscriptionManager::class);
         $this->app->singleton(SubscriptionBillingManager::class);
 	$this->app->singleton(StripeSubscriptionWebhookHandler::class);
+	$this->app->singleton(StripeSubscriptionPaymentMethodManager::class);
+	$this->app->singleton(StripeSubscriptionSetupWebhookHandler::class);
     }
 
     public function boot(): void
