@@ -1167,16 +1167,16 @@
         },
         {
             "name": "itmosoft/laravel-payments",
-            "version": "v1.1.0",
+            "version": "v1.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ITMOSOFT/laravel-payments.git",
-                "reference": "e447b7fb624a7922e474c5f5ee9af548e04dcd12"
+                "reference": "7a6c7c22cb5a2bf9c1d11265e7ef38e13ed76106"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ITMOSOFT/laravel-payments/zipball/e447b7fb624a7922e474c5f5ee9af548e04dcd12",
-                "reference": "e447b7fb624a7922e474c5f5ee9af548e04dcd12",
+                "url": "https://api.github.com/repos/ITMOSOFT/laravel-payments/zipball/7a6c7c22cb5a2bf9c1d11265e7ef38e13ed76106",
+                "reference": "7a6c7c22cb5a2bf9c1d11265e7ef38e13ed76106",
                 "shasum": ""
             },
             "require": {
@@ -1213,9 +1213,9 @@
             "description": "Gateway-agnostic payment intents, transactions, gateway adapters and webhook event tracking for Laravel applications.",
             "support": {
                 "issues": "https://github.com/ITMOSOFT/laravel-payments/issues",
-                "source": "https://github.com/ITMOSOFT/laravel-payments/tree/v1.1.0"
+                "source": "https://github.com/ITMOSOFT/laravel-payments/tree/v1.2.0"
             },
-            "time": "2026-12-03T08:49:11+00:00"
+            "time": "2026-12-03T10:42:10+00:00"
         },
         {
             "name": "laravel/framework",
