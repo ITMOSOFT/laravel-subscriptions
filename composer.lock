@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ffa71aeec2240ca38bc95e91a681bfba",
+    "content-hash": "2c0eaac4edc3d826844928d690f1dd8c",
     "packages": [
         {
             "name": "brick/math",
@@ -1121,16 +1121,16 @@
         },
         {
             "name": "itmosoft/laravel-money",
-            "version": "v0.1.1",
+            "version": "v1.0.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/ITMOSOFT/laravel-money.git",
-                "reference": "381b5255ef9b42e6260675c283afc515ddc0ee77"
+                "reference": "0b02322225c96b6fbeec4c1e89c321aef37fcbd1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/ITMOSOFT/laravel-money/zipball/381b5255ef9b42e6260675c283afc515ddc0ee77",
-                "reference": "381b5255ef9b42e6260675c283afc515ddc0ee77",
+                "url": "https://api.github.com/repos/ITMOSOFT/laravel-money/zipball/0b02322225c96b6fbeec4c1e89c321aef37fcbd1",
+                "reference": "0b02322225c96b6fbeec4c1e89c321aef37fcbd1",
                 "shasum": ""
             },
             "require": {
@@ -1164,9 +1164,9 @@
             "description": "Shared monetary value, precision and rounding services for ITMOSOFT Laravel packages.",
             "support": {
                 "issues": "https://github.com/ITMOSOFT/laravel-money/issues",
-                "source": "https://github.com/ITMOSOFT/laravel-money/tree/v0.1.1"
+                "source": "https://github.com/ITMOSOFT/laravel-money/tree/v1.0.2"
             },
-            "time": "2026-11-23T06:17:36+00:00"
+            "time": "2026-12-03T10:41:00+00:00"
         },
         {
             "name": "itmosoft/laravel-payments",

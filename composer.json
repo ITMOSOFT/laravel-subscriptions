@@ -8,8 +8,8 @@
     "illuminate/contracts": "^12.0|^13.0",
     "illuminate/database": "^12.0|^13.0",
     "illuminate/support": "^12.0|^13.0",
-    "itmosoft/laravel-money": "^0.1.0",
-    "itmosoft/laravel-payments": "^1.1"
+    "itmosoft/laravel-money": "^1.0.2",
+    "itmosoft/laravel-payments": "^1.2"
   },
   "require-dev": {
     "orchestra/testbench": "^10.0|^11.0",
