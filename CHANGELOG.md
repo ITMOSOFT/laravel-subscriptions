@@ -2,6 +2,17 @@
 
 All notable changes to `itmosoft/laravel-subscriptions` are documented in this file.
 
+## [1.2.0] - 2026-12-07
+
+### Added
+- Stripe PaymentIntent webhook reconciliation.
+- Stripe webhook event deduplication.
+- Successful and failed subscription payment reconciliation.
+- Handling for processing and action-required payments.
+- Unmatched webhook event handling.
+- Protection against concurrent billing attempts.
+- Subscription billing period reconciliation.
+
 ## [1.1.0] - Unreleased
 
 ### Added
