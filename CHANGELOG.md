@@ -1,19 +1,44 @@
 # Changelog
 
-## Unreleased — Phase 5 billing foundation
+All notable changes to `itmosoft/laravel-subscriptions` are documented in this file.
 
-- Added provider customer, subscription and payment-method references.
-- Added subscription billing-attempt records with billing-period identity and idempotency keys.
-- Added a payment-collection contract and normalized billing result DTO.
-- Added payment-confirmed period renewal; direct renewal without a successful billing attempt is blocked.
-- Added definitive-failure retries with fresh provider idempotency keys and same-key recovery for uncertain provider outcomes.
-- Added amount/currency mismatch and missing-ledger-reference review states to prevent automatic recharging.
-- Added configurable retry timing and stale-processing leases.
-- Added an idempotent provider webhook inbox.
-- Added feature tests for successful and failed collection, amount mismatch, retry idempotency, webhook deduplication and blocked direct renewal.
-- Documented integration boundaries with Payments, Money and Invoices packages.
+## [1.1.0] - Unreleased
+
+### Added
+- Provider customer, subscription and payment-method references.
+- Subscription billing-attempt records with billing-period identity and idempotency keys.
+- Payment-collection contract and normalized billing result DTO.
+- Payment-confirmed subscription period renewal.
+- Stripe off-session recurring-payment collector using PaymentIntents.
+- Automatic capture for recurring Stripe payments.
+- Local payment ledger integration through `laravel-payments`.
+- Exact minor-to-major currency conversion through `laravel-money`.
+- Idempotent provider webhook inbox.
+- Configurable retry timing and stale-processing leases.
+
+### Improved
+- Subscription periods advance only after successful payment confirmation.
+- Definitive failures support retries with fresh provider idempotency keys.
+- Uncertain provider outcomes reuse the original idempotency key.
+- Amount/currency mismatches and missing ledger references require manual review.
+- Existing ledger records are reused when recovering uncertain payment outcomes.
+- Direct renewal without a successful billing attempt is blocked.
+
+### Compatibility
+- Require `itmosoft/laravel-money:^1.0.2`.
+- Require `itmosoft/laravel-payments:^1.2`.
+- PHP 8.3+
+- Laravel 12 and Laravel 13.
+
+### Important Notes
+- Applications must configure and bind a `SubscriptionPaymentCollector` implementation.
+- Stripe recurring collection requires a saved Stripe customer and reusable payment method.
+- Currencies with more than two fraction digits remain blocked by the current Payments ledger precision limitation.
+- Provider webhook signature verification and provider-specific webhook reconciliation remain application integration responsibilities.
 
 ## [1.0.2] - 2026-11-25
+
+### Fixed
 - Validate persisted subscriber and plan models before starting subscriptions.
 - Validate plan amounts, currencies, intervals and interval counts.
 - Reject past or current trial end timestamps.
@@ -24,7 +49,15 @@
 - Expand subscription lifecycle regression tests.
 
 ## [1.0.1] - 2026-11-07
+
+### Fixed
 - Retain the persisted subscriber model in the PHPUnit fixture so its primary key is available to subscription creation tests.
 
 ## [1.0.0] - 2026-11-07
-- Initial release: plans, subscriber subscriptions, lifecycle operations and status history.
+
+### Added
+- Initial subscription plans.
+- Subscriber subscriptions.
+- Subscription lifecycle operations.
+- Subscription status history.
+
