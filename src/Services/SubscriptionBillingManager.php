@@ -211,6 +211,68 @@ class SubscriptionBillingManager
         });
     }
 
+    /** Reconcile a verified provider success, including outcomes arriving after a timeout. */
+    public function reconcileVerifiedWebhookSuccess(SubscriptionBillingAttempt $attempt, BillingResult $result): SubscriptionBillingAttempt
+    {
+        if (! $result->successful || $result->status !== 'succeeded'
+            || $result->amountMinor !== (int) $attempt->amount_minor
+            || strtoupper($result->currency) !== strtoupper($attempt->currency)
+            || trim((string) $result->paymentReference) === '') {
+            throw new InvalidArgumentException('A verified webhook success must match the attempt amount/currency and include a local payment reference.');
+        }
+
+        return DB::transaction(function () use ($attempt, $result): SubscriptionBillingAttempt {
+            $locked = SubscriptionBillingAttempt::query()->lockForUpdate()->findOrFail($attempt->getKey());
+            if ($locked->status === 'succeeded') {
+                return $locked;
+            }
+            if (! in_array($locked->status, ['pending', 'processing', 'failed', 'review_required'], true)) {
+                throw new InvalidSubscriptionTransition("A verified webhook cannot reconcile an attempt in [{$locked->status}] state.");
+            }
+
+            $locked->forceFill([
+                'status' => 'processing',
+                'processing_started_at' => now(),
+                'next_retry_at' => null,
+            ])->save();
+
+            return $this->recordSuccess($locked, $result);
+        });
+    }
+
+    /** Reconcile a verified definitive provider failure. */
+    public function reconcileVerifiedWebhookFailure(SubscriptionBillingAttempt $attempt, ?string $code, ?string $message, array $metadata = []): SubscriptionBillingAttempt
+    {
+        return DB::transaction(function () use ($attempt, $code, $message, $metadata): SubscriptionBillingAttempt {
+            $locked = SubscriptionBillingAttempt::query()->lockForUpdate()->findOrFail($attempt->getKey());
+            if ($locked->status === 'succeeded') {
+                return $locked;
+            }
+            if (! in_array($locked->status, ['pending', 'processing', 'failed', 'review_required'], true)) {
+                throw new InvalidSubscriptionTransition("A verified webhook cannot fail an attempt in [{$locked->status}] state.");
+            }
+            $locked->forceFill(['status' => 'processing', 'processing_started_at' => now()])->save();
+
+            return $this->recordFailure($locked, $code, $message, $metadata, false);
+        });
+    }
+
+    /** Hold a verified but non-final or inconsistent provider outcome for manual review. */
+    public function reconcileVerifiedWebhookReview(SubscriptionBillingAttempt $attempt, string $code, string $message, array $metadata = []): SubscriptionBillingAttempt
+    {
+        return DB::transaction(function () use ($attempt, $code, $message, $metadata): SubscriptionBillingAttempt {
+            $locked = SubscriptionBillingAttempt::query()->lockForUpdate()->findOrFail($attempt->getKey());
+            if ($locked->status === 'succeeded') {
+                return $locked;
+            }
+            if (! in_array($locked->status, ['pending', 'processing', 'failed', 'review_required'], true)) {
+                throw new InvalidSubscriptionTransition("A verified webhook cannot review an attempt in [{$locked->status}] state.");
+            }
+
+            return $this->recordReview($locked, $code, $message, $metadata);
+        });
+    }
+
     private function claim(SubscriptionBillingAttempt $attempt): SubscriptionBillingAttempt
     {
         return DB::transaction(function () use ($attempt): SubscriptionBillingAttempt {
@@ -272,6 +334,8 @@ class SubscriptionBillingManager
                 throw new InvalidSubscriptionTransition('Only a processing billing attempt can succeed.');
             }
 
+            $successMetadata = array_merge((array) $locked->metadata, $result->metadata);
+            unset($successMetadata['reconciliation_required'], $successMetadata['reconciliation_reason']);
             $locked->forceFill([
                 'status' => 'succeeded',
                 'payment_reference' => $result->paymentReference,
@@ -279,18 +343,31 @@ class SubscriptionBillingManager
                 'succeeded_at' => now(),
                 'processing_started_at' => null,
                 'next_retry_at' => null,
-                'metadata' => array_merge((array) $locked->metadata, $result->metadata),
+                'metadata' => $successMetadata,
             ])->save();
 
             if ((int) $subscription->getKey() !== (int) $locked->subscription_id) {
                 throw new InvalidSubscriptionTransition('Billing attempt subscription reference changed unexpectedly.');
             }
-            if (in_array($subscription->status, ['active', 'trialing'], true)) {
+            $periodStillCurrent = $subscription->next_billing_at !== null
+                && $subscription->next_billing_at->format('Y-m-d\TH:i:s.uP') === $locked->billing_period_key;
+            $anotherAttemptInFlight = SubscriptionBillingAttempt::query()
+                ->where('subscription_id', $locked->subscription_id)
+                ->where('billing_period_key', $locked->billing_period_key)
+                ->where('id', '<>', $locked->getKey())
+                ->whereIn('status', ['pending', 'processing'])
+                ->exists();
+
+            if (in_array($subscription->status, ['active', 'trialing'], true) && $periodStillCurrent && ! $anotherAttemptInFlight) {
                 $this->subscriptions->renewAfterSuccessfulPayment($subscription, $locked);
             } else {
                 $locked->forceFill(['metadata' => array_merge((array) $locked->metadata, [
                     'reconciliation_required' => true,
-                    'reconciliation_reason' => 'Subscription became non-billable while provider collection was in progress.',
+                    'reconciliation_reason' => ! $periodStillCurrent
+                        ? 'The subscription billing period changed before this provider outcome was reconciled.'
+                        : ($anotherAttemptInFlight
+                            ? 'Another billing attempt for this period is still pending or processing; duplicate collection must be reconciled manually.'
+                            : 'Subscription became non-billable while provider collection was in progress.'),
                 ])])->save();
             }
 

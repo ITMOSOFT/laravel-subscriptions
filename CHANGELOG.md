@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — Phase 5C Stripe webhook reconciliation
+
+- Added a Stripe subscription webhook handler that reuses the Payments package's timestamped signature verifier.
+- Added idempotent handling for PaymentIntent succeeded, payment_failed, processing and requires_action events.
+- Correlate webhook events using Stripe `subscription_id` and `billing_attempt_id` metadata.
+- Reconcile local payment ledger entries only through the Payments `PaymentManager` API.
+- Validate captured amount, currency, PaymentIntent reference and local ledger linkage before marking an attempt successful.
+- Retain unmatched events for manual correlation and store only an allowlisted webhook payload.
+- Prevent late or competing billing attempts from advancing a changed subscription period automatically.
+- Added feature tests for successful reconciliation, duplicate delivery, failures, amount mismatch and invalid signatures.
+
 All notable changes to `itmosoft/laravel-subscriptions` are documented in this file.
 
 ## [1.2.0] - 2026-12-07

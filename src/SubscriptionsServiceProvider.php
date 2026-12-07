@@ -5,6 +5,7 @@ namespace ItmoSoft\Subscriptions;
 use Illuminate\Support\ServiceProvider;
 use ItmoSoft\Subscriptions\Services\SubscriptionBillingManager;
 use ItmoSoft\Subscriptions\Services\SubscriptionManager;
+use ItmoSoft\Subscriptions\Services\StripeSubscriptionWebhookHandler;
 
 class SubscriptionsServiceProvider extends ServiceProvider
 {
@@ -14,6 +15,7 @@ class SubscriptionsServiceProvider extends ServiceProvider
         $this->app->singleton('subscriptions', fn () => new SubscriptionManager());
         $this->app->alias('subscriptions', SubscriptionManager::class);
         $this->app->singleton(SubscriptionBillingManager::class);
+	$this->app->singleton(StripeSubscriptionWebhookHandler::class);
     }
 
     public function boot(): void

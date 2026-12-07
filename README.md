@@ -111,6 +111,10 @@ $billing->markWebhookProcessed($event);
 
 The `(provider, event_id)` unique key prevents duplicate inbox records. This package stores events but does not itself verify provider signatures or infer provider-specific event meanings. Webhook handlers must reconcile the provider event with the local payment result before changing billing state.
 
+## Stripe subscription webhook reconciliation (Phase 5C)
+
+The package provides `StripeSubscriptionWebhookHandler`, which reuses the Payments package's `StripeWebhookSignatureVerifier`, correlates Stripe PaymentIntent events through the `subscription_id` and `billing_attempt_id` metadata, updates the Payments ledger through `PaymentManager`, and reconciles the billing attempt. See [`docs/PHASE_05C_STRIPE_WEBHOOKS.md`](docs/PHASE_05C_STRIPE_WEBHOOKS.md) for the application route, supported event types, and operational behavior.
+
 ## Provider references
 
 Subscriptions now support:
