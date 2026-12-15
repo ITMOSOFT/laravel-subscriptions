@@ -4,18 +4,28 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 
 ## [1.4.1] - Unreleased
 
+### Fixed
+- Corrected the fake PaymentIntent identifier in the Stripe webhook integration test to conform to the existing handler's `pi_` plus alphanumeric ID validation. No production code change.
+
+
 ### Added
 - Dedicated Stripe SetupIntent and saved-payment-method integration tests.
 - Coverage for persisted customer sourcing, invalid provider/customer guards, successful and failed SetupIntent webhooks, server-side PaymentMethod ownership, duplicate webhook handling, saved-method listing/removal, and pending setup cancellation.
 - A test-only Stripe gateway fake that exposes the Phase 6A methods without changing the stable `PaymentGateway` interface.
+- End-to-end Stripe recurring billing integration tests using the real Stripe gateway adapter, local Payments ledger, and subscription webhook handler.
+- Coverage for successful collection, idempotent recovery after retryable Stripe server errors, definitive HTTP 402 declines, and webhook reconciliation after a non-final PaymentIntent response.
 
 ### Fixed
-- Integration tests now use a fake with the same Stripe-specific method surface as the concrete Stripe gateway instead of mocking only the narrower `PaymentGateway` interface.
-- Removed Mockery from the new integration suite to avoid mock cleanup and test-handler leakage.
+- Integration tests use a dedicated fake with the Stripe-specific Phase 6A method surface rather than mocking only the narrower `PaymentGateway` interface.
+- Stripe HTTP 402 payment declines are recorded as definitive failures and require a fresh idempotency key for a later retry.
+- Retryable Stripe connection, rate-limit, and server errors continue to reuse the original billing attempt and provider idempotency key.
+- Payment ledger creation and billing-attempt ledger-reference persistence now occur in one transaction under a billing-attempt row lock, preventing duplicate local ledger rows from concurrent or stale workers.
+- Replaced the collector's mock-only success test with guard tests; the new feature suite exercises the real gateway, ledger, and webhook flow.
 
 ### Compatibility
-- Requires `itmosoft/laravel-payments` v1.3.0 or later for Stripe SetupIntent and PaymentMethod features.
-- The existing `^1.2` Composer constraint accepts Payments v1.3.0.
+- Requires `itmosoft/laravel-payments:^1.3` for Stripe SetupIntent, PaymentMethod, and gateway exception APIs.
+- No new database migration.
+- No breaking change to the `PaymentGateway` or `SubscriptionPaymentCollector` contracts.
 
 ## [1.4.0] - 2026-12-07
 
@@ -40,12 +50,8 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 ### Compatibility
 - PHP 8.3+
 - Laravel 12 and 13.
-- Requires a compatible `itmosoft/laravel-payments` implementation containing the Phase 6A SetupIntent and PaymentMethod APIs for saved-card functionality.
+- Requires a compatible `itmosoft/laravel-payments` implementation containing the Phase 6A SetupIntent and PaymentMethod APIs.
 - No new database migration is required for Phase 6B.
-
-### Validation
-- Existing package suite: 25 tests passed, 65 assertions.
-- Dedicated Phase 6B scenarios are added in the unreleased 1.4.1 test work.
 
 ## [1.3.0] - 2026-12-07
 
