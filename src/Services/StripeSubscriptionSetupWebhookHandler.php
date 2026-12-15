@@ -14,10 +14,11 @@ use ItmoSoft\Subscriptions\Models\SubscriptionBillingWebhookEvent;
 use InvalidArgumentException;
 use JsonException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Verifies Stripe SetupIntent webhooks and binds a saved card to its subscription.
- * A browser callback or client-supplied PaymentMethod ID is never treated as proof.
+ * Inbox leases prevent two workers from performing the same external retrieval.
  */
 final class StripeSubscriptionSetupWebhookHandler
 {
@@ -66,78 +67,135 @@ final class StripeSubscriptionSetupWebhookHandler
 
         if ($subscriptionId === null || ! is_string($setupIntentId)
             || ! preg_match('/^seti_[A-Za-z0-9]+$/', $setupIntentId)) {
-            $safe = $this->billing->recordWebhook('stripe', $eventId, $eventType, $this->safePayload($eventId, $eventType, $object), null);
+            $this->billing->recordWebhook('stripe', $eventId, $eventType, $this->safePayload($eventId, $eventType, $object), null);
             return new StripeWebhookResult('unmatched', $eventId, $eventType, null, 'SetupIntent metadata or identifier is missing; event retained for reconciliation.');
         }
 
         $subscription = Subscription::query()->find($subscriptionId);
-        $safePayload = $this->safePayload($eventId, $eventType, $object);
-        $inbox = $this->billing->recordWebhook('stripe', $eventId, $eventType, $safePayload, null);
+        $inbox = $this->billing->recordWebhook(
+            'stripe',
+            $eventId,
+            $eventType,
+            $this->safePayload($eventId, $eventType, $object),
+            null,
+        );
 
         if ($inbox->processed_at !== null) {
             return new StripeWebhookResult('duplicate', $eventId, $eventType, null, 'This Stripe event has already been processed.');
         }
 
+        $token = $this->billing->claimWebhookProcessing($inbox);
+        if ($token === null) {
+            $fresh = $inbox->fresh();
+            return new StripeWebhookResult(
+                $fresh?->processed_at !== null ? 'duplicate' : 'processing',
+                $eventId,
+                $eventType,
+                null,
+                $fresh?->processed_at !== null
+                    ? 'This Stripe event has already been processed.'
+                    : 'Another worker currently owns the processing lease for this event.',
+            );
+        }
+
         if (! $subscription instanceof Subscription) {
+            $this->billing->releaseWebhookProcessing($inbox, $token);
             return new StripeWebhookResult('unmatched', $eventId, $eventType, null, 'The referenced subscription does not exist; event retained for reconciliation.');
         }
 
-        if ($eventType === 'setup_intent.setup_failed') {
-            $cleared = $this->methods->failPendingSetup($subscription, $setupIntentId);
-            if ($cleared) {
-                $this->billing->markWebhookProcessed($inbox);
-                return new StripeWebhookResult('failed', $eventId, $eventType, null, 'The pending Stripe payment-method setup failed.');
+        try {
+            if ($eventType === 'setup_intent.setup_failed') {
+                // Clearing the pending setup and completing its inbox event must
+                // commit together. Otherwise a worker crash between the two
+                // writes would make a retry appear unmatched and leave the event
+                // permanently unprocessed.
+                $cleared = DB::transaction(function () use ($subscription, $setupIntentId, $inbox, $token): bool {
+                    $cleared = $this->methods->failPendingSetup($subscription, $setupIntentId);
+
+                    if ($cleared && ! $this->billing->completeWebhookProcessing($inbox, $token)) {
+                        throw new RuntimeException('The SetupIntent webhook processing lease was lost before completion.');
+                    }
+
+                    return $cleared;
+                });
+
+                if ($cleared) {
+                    return new StripeWebhookResult('failed', $eventId, $eventType, null, 'The pending Stripe payment-method setup failed.');
+                }
+
+                $this->billing->releaseWebhookProcessing($inbox, $token);
+                return new StripeWebhookResult('unmatched', $eventId, $eventType, null, 'The failed SetupIntent does not match the subscription pending setup.');
             }
-            return new StripeWebhookResult('unmatched', $eventId, $eventType, null, 'The failed SetupIntent does not match the subscription pending setup.');
+
+            $customer = $this->resourceId($object['customer'] ?? null);
+            $paymentMethodId = $this->resourceId($object['payment_method'] ?? null);
+            if (($object['status'] ?? null) !== 'succeeded'
+                || ($object['usage'] ?? null) !== 'off_session'
+                || ! is_string($customer) || ! is_string($paymentMethodId)
+                || ! preg_match('/^pm_[A-Za-z0-9]+$/', $paymentMethodId)
+                || $customer !== $subscription->provider_customer_reference) {
+                $this->completeOrThrow($inbox, $token);
+                return new StripeWebhookResult('review_required', $eventId, $eventType, null, 'SetupIntent status, usage, customer or PaymentMethod reference is invalid.');
+            }
+
+            // Network I/O stays outside database transactions. The lease prevents
+            // another worker from repeating this retrieval until it expires.
+            $gateway = $this->gateways->driver('stripe');
+            if (! method_exists($gateway, 'retrievePaymentMethod')) {
+                throw new RuntimeException('The Stripe gateway does not support retrievePaymentMethod(); apply Payments Phase 6A first.');
+            }
+
+            $retrieved = $gateway->retrievePaymentMethod(['payment_method_id' => $paymentMethodId]);
+            if (! $retrieved instanceof GatewayResult) {
+                throw new RuntimeException('Stripe returned an unsupported PaymentMethod result.');
+            }
+
+            $methodData = $retrieved->data;
+            $methodCustomer = $this->resourceId($methodData['customer'] ?? null);
+            if (! $retrieved->successful
+                || ($methodData['id'] ?? null) !== $paymentMethodId
+                || $methodCustomer !== $customer
+                || ($methodData['type'] ?? null) !== 'card') {
+                $this->completeOrThrow($inbox, $token);
+                return new StripeWebhookResult('review_required', $eventId, $eventType, null, 'Retrieved Stripe PaymentMethod does not belong to the subscription customer or is not a card.');
+            }
+
+            $confirmed = DB::transaction(function () use ($subscription, $setupIntentId, $customer, $paymentMethodId, $methodData, $inbox, $token): bool {
+                $confirmed = $this->methods->confirmSetupFromWebhook(
+                    $subscription,
+                    $setupIntentId,
+                    $customer,
+                    $paymentMethodId,
+                    $methodData,
+                );
+
+                if ($confirmed) {
+                    if (! $this->billing->completeWebhookProcessing($inbox, $token)) {
+                        throw new RuntimeException('The SetupIntent webhook processing lease was lost before completion.');
+                    }
+                } else {
+                    $this->billing->releaseWebhookProcessing($inbox, $token);
+                }
+
+                return $confirmed;
+            });
+
+            if (! $confirmed) {
+                return new StripeWebhookResult('unmatched', $eventId, $eventType, null, 'SetupIntent is not the current pending setup for this subscription; event retained.');
+            }
+
+            return new StripeWebhookResult('succeeded', $eventId, $eventType, null, 'Stripe saved payment method was verified and attached to the subscription.');
+        } catch (Throwable $exception) {
+            $this->billing->releaseWebhookProcessing($inbox, $token);
+            throw $exception;
         }
+    }
 
-        $customer = $this->resourceId($object['customer'] ?? null);
-        $paymentMethodId = $this->resourceId($object['payment_method'] ?? null);
-        if (($object['status'] ?? null) !== 'succeeded'
-            || ($object['usage'] ?? null) !== 'off_session'
-            || ! is_string($customer) || ! is_string($paymentMethodId)
-            || ! preg_match('/^pm_[A-Za-z0-9]+$/', $paymentMethodId)
-            || $customer !== $subscription->provider_customer_reference) {
-            $this->billing->markWebhookProcessed($inbox);
-            return new StripeWebhookResult('review_required', $eventId, $eventType, null, 'SetupIntent status, usage, customer or PaymentMethod reference is invalid.');
+    private function completeOrThrow(SubscriptionBillingWebhookEvent $event, string $token): void
+    {
+        if (! $this->billing->completeWebhookProcessing($event, $token)) {
+            throw new RuntimeException('The SetupIntent webhook processing lease was lost before completion.');
         }
-
-        // Do the Stripe API request outside a database transaction. The final
-        // subscription update is locked and rechecks the pending SetupIntent ID.
-        $gateway = $this->gateways->driver('stripe');
-        if (! method_exists($gateway, 'retrievePaymentMethod')) {
-            throw new RuntimeException('The Stripe gateway does not support retrievePaymentMethod(); apply Payments Phase 6A first.');
-        }
-        $retrieved = $gateway->retrievePaymentMethod(['payment_method_id' => $paymentMethodId]);
-        if (! $retrieved instanceof GatewayResult) {
-            throw new RuntimeException('Stripe returned an unsupported PaymentMethod result.');
-        }
-
-        $methodData = $retrieved->data;
-        $methodCustomer = $this->resourceId($methodData['customer'] ?? null);
-        if (! $retrieved->successful
-            || ($methodData['id'] ?? null) !== $paymentMethodId
-            || $methodCustomer !== $customer
-            || ($methodData['type'] ?? null) !== 'card') {
-            $this->billing->markWebhookProcessed($inbox);
-            return new StripeWebhookResult('review_required', $eventId, $eventType, null, 'Retrieved Stripe PaymentMethod does not belong to the subscription customer or is not a card.');
-        }
-
-        $confirmed = $this->methods->confirmSetupFromWebhook(
-            $subscription,
-            $setupIntentId,
-            $customer,
-            $paymentMethodId,
-            $methodData,
-        );
-
-        if (! $confirmed) {
-            return new StripeWebhookResult('unmatched', $eventId, $eventType, null, 'SetupIntent is not the current pending setup for this subscription; event retained.');
-        }
-
-        $this->billing->markWebhookProcessed($inbox);
-
-        return new StripeWebhookResult('succeeded', $eventId, $eventType, null, 'Stripe saved payment method was verified and attached to the subscription.');
     }
 
     private function resourceId(mixed $value): ?string
@@ -150,9 +208,7 @@ final class StripeSubscriptionSetupWebhookHandler
 
     private function safePayload(string $eventId, string $eventType, array $object): array
     {
-        $safe = array_intersect_key($object, array_flip([
-            'id', 'object', 'status', 'usage', 'created',
-        ]));
+        $safe = array_intersect_key($object, array_flip(['id', 'object', 'status', 'usage', 'created']));
         foreach (['customer', 'payment_method'] as $key) {
             $id = $this->resourceId($object[$key] ?? null);
             if ($id !== null) {
@@ -163,6 +219,7 @@ final class StripeSubscriptionSetupWebhookHandler
         if (isset($metadata['subscription_id']) && is_scalar($metadata['subscription_id'])) {
             $safe['metadata'] = ['subscription_id' => (string) $metadata['subscription_id']];
         }
+
         return ['id' => $eventId, 'type' => $eventType, 'data' => ['object' => $safe]];
     }
 }

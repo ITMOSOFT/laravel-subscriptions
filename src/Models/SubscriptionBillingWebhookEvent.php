@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace ItmoSoft\Subscriptions\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -21,6 +23,11 @@ class SubscriptionBillingWebhookEvent extends Model
 
     protected function casts(): array
     {
-        return ['payload' => 'array', 'processed_at' => 'datetime'];
+        return [
+            'payload' => 'array',
+            'processed_at' => 'datetime',
+            'processing_started_at' => 'datetime',
+            'processing_attempts' => 'integer',
+        ];
     }
 }

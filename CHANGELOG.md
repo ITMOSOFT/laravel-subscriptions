@@ -4,6 +4,27 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 
 ## [Unreleased]
 
+### Added
+- Durable processing leases for SetupIntent webhook inbox events.
+- Expired lease recovery and token ownership checks for event completion/release.
+- Atomic commit of the verified saved PaymentMethod update and webhook completion.
+
+### Fixed
+- Prevent concurrent SetupIntent webhook workers from performing duplicate PaymentMethod retrievals.
+- Release the processing lease after retryable exceptions so the same event can be safely retried.
+- Preserve Stripe API calls outside database transactions.
+
+### Tests
+- Cover active lease exclusion, stale lease reclaim, stale-owner rejection, and retryable lease release.
+
+### Fixed
+- Complete `setup_intent.setup_failed` inbox processing in the same database transaction as clearing the matching pending SetupIntent, preventing a crash window that could leave an unprocessed but no-longer-matching event.
+- Document that an active SetupIntent processing lease must map to HTTP 503 so Stripe retries instead of acknowledging the event prematurely.
+
+### Tests
+- Verify webhook completion rolls back when the enclosing setup transaction fails.
+
+
 ### Fixed
 - Move an expired `processing` billing attempt to `review_required` when its configured processing-recovery limit has been exhausted.
 - Preserve the existing attempt idempotency key and Payments ledger reference during stale-lease recovery.

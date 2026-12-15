@@ -134,6 +134,30 @@ Register a route that forwards the unmodified request body and `Stripe-Signature
 
 A saved payment method is persisted only after the verified webhook matches the pending SetupIntent and server-side retrieval confirms the PaymentMethod ID, card type, and Stripe customer ownership.
 
+**Important: return a non-2xx response when the handler returns `processing`.** This means another worker currently owns the event lease. Returning HTTP 200 would acknowledge the event to Stripe and could prevent a retry after the lease expires. For example, in `routes/api.php`:
+
+```php
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+use ItmoSoft\Subscriptions\Services\StripeSubscriptionSetupWebhookHandler;
+
+Route::post('/webhooks/stripe/subscriptions/setup', function (Request $request) {
+    $result = app(StripeSubscriptionSetupWebhookHandler::class)->handle(
+        $request->getContent(),
+        (string) $request->header('Stripe-Signature', ''),
+    );
+
+    if ($result->status === 'processing') {
+        return response()->json(['status' => 'processing'], 503, ['Retry-After' => '60']);
+    }
+
+    // Includes duplicate and unmatched events retained for reconciliation.
+    return response()->json(['status' => $result->status], 200);
+});
+```
+
+Do not decode and re-encode the request body before signature verification. Let unexpected exceptions produce a non-2xx response so Stripe can retry. Unmatched events are retained in the inbox for application-level reconciliation; they are not automatically retried by this example route.
+
 ### List, remove, and cancel
 
 ```php
@@ -172,3 +196,17 @@ The Stripe billing integration tests use Laravel's HTTP fake against the real `S
 ## License
 
 MIT.
+
+
+### SetupIntent webhook processing leases
+
+The SetupIntent webhook inbox uses a durable processing lease so two workers do not concurrently retrieve and attach the same PaymentMethod.
+
+- The event is claimed in a short database transaction before Stripe API retrieval.
+- The Stripe API request is made outside the database transaction.
+- A worker that crashes leaves a lease that can be reclaimed after `subscriptions.webhooks.processing_lease_minutes`.
+- A worker can complete or release only the lease token it currently owns.
+- If a retryable exception occurs, the lease is released so the event can be retried.
+- The final subscription PaymentMethod update and inbox completion are committed together.
+
+Configure the lease duration with `ITMOSOFT_SUBSCRIPTIONS_WEBHOOK_PROCESSING_LEASE_MINUTES` (default: 5 minutes). Deploy the new migration before enabling this version.

@@ -211,6 +211,78 @@ class SubscriptionBillingManager
         });
     }
 
+
+    /**
+     * Claim an inbox event before performing external work.
+     *
+     * The lease is deliberately separate from the transaction that performs
+     * the Stripe request: no database transaction is held across network I/O.
+     */
+    public function claimWebhookProcessing(SubscriptionBillingWebhookEvent $event, ?int $leaseMinutes = null): ?string
+    {
+        return DB::transaction(function () use ($event, $leaseMinutes): ?string {
+            $locked = SubscriptionBillingWebhookEvent::query()->lockForUpdate()->findOrFail($event->getKey());
+
+            if ($locked->processed_at !== null) {
+                return null;
+            }
+
+            $leaseMinutes = max(1, $leaseMinutes ?? (int) config('subscriptions.webhooks.processing_lease_minutes', 5));
+            if ($locked->processing_started_at !== null
+                && $locked->processing_started_at->gt(now()->subMinutes($leaseMinutes))) {
+                return null;
+            }
+
+            $token = bin2hex(random_bytes(32));
+            $locked->forceFill([
+                'processing_started_at' => now(),
+                'processing_token' => $token,
+                'processing_attempts' => (int) $locked->processing_attempts + 1,
+            ])->save();
+
+            return $token;
+        });
+    }
+
+    /** Complete an inbox event only when the caller still owns its lease. */
+    public function completeWebhookProcessing(SubscriptionBillingWebhookEvent $event, string $token): bool
+    {
+        return DB::transaction(function () use ($event, $token): bool {
+            $locked = SubscriptionBillingWebhookEvent::query()->lockForUpdate()->findOrFail($event->getKey());
+
+            if ($locked->processed_at !== null || ! hash_equals((string) $locked->processing_token, $token)) {
+                return false;
+            }
+
+            $locked->forceFill([
+                'processed_at' => now(),
+                'processing_started_at' => null,
+                'processing_token' => null,
+            ])->save();
+
+            return true;
+        });
+    }
+
+    /** Release a failed or unmatched event so Stripe/application retry can reclaim it. */
+    public function releaseWebhookProcessing(SubscriptionBillingWebhookEvent $event, string $token): bool
+    {
+        return DB::transaction(function () use ($event, $token): bool {
+            $locked = SubscriptionBillingWebhookEvent::query()->lockForUpdate()->findOrFail($event->getKey());
+
+            if ($locked->processed_at !== null || ! hash_equals((string) $locked->processing_token, $token)) {
+                return false;
+            }
+
+            $locked->forceFill([
+                'processing_started_at' => null,
+                'processing_token' => null,
+            ])->save();
+
+            return true;
+        });
+    }
+
     /** Reconcile a verified provider success, including outcomes arriving after a timeout. */
     public function reconcileVerifiedWebhookSuccess(SubscriptionBillingAttempt $attempt, BillingResult $result): SubscriptionBillingAttempt
     {
