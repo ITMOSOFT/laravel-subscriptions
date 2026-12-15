@@ -134,7 +134,7 @@ class SubscriptionBillingManager
     public function collect(SubscriptionBillingAttempt $attempt, array $context = []): SubscriptionBillingAttempt
     {
         $claimed = $this->claim($attempt);
-        if ($claimed->status === 'succeeded') {
+        if (in_array($claimed->status, ['succeeded', 'review_required'], true)) {
             return $claimed;
         }
 
@@ -282,6 +282,9 @@ class SubscriptionBillingManager
             if ($locked->status === 'succeeded') {
                 return $locked;
             }
+            if ($locked->status === 'review_required') {
+                return $locked;
+            }
             if (! in_array($locked->status, ['pending', 'processing', 'failed'], true)) {
                 throw new InvalidSubscriptionTransition("Billing attempt in [{$locked->status}] state cannot be collected.");
             }
@@ -299,11 +302,37 @@ class SubscriptionBillingManager
                     throw new InvalidSubscriptionTransition('The billing attempt is not eligible for retry yet.');
                 }
             }
-            if ($locked->status === 'processing' && $locked->processing_started_at
-                && $locked->processing_started_at->gt(now()->subMinutes((int) config('subscriptions.billing.processing_lease_minutes', 10)))) {
+
+            $processingLeaseExpired = $locked->status === 'processing'
+                && (! $locked->processing_started_at
+                    || $locked->processing_started_at->lte(
+                        now()->subMinutes((int) config('subscriptions.billing.processing_lease_minutes', 10))
+                    ));
+
+            if ($locked->status === 'processing'
+                && ! $processingLeaseExpired) {
                 throw new InvalidSubscriptionTransition('This billing attempt is already being processed.');
             }
-            if ($locked->attempt_count >= (int) config('subscriptions.billing.max_attempts', 5)) {
+
+            $maxRecoveries = max(1, (int) config('subscriptions.billing.max_attempts', 5));
+            if ($locked->attempt_count >= $maxRecoveries) {
+                if ($processingLeaseExpired) {
+                    $locked->forceFill([
+                        'status' => 'review_required',
+                        'failure_code' => 'processing_recovery_limit_reached',
+                        'failure_message' => 'The processing lease expired after the maximum number of recovery attempts. The provider outcome is unknown and requires manual reconciliation.',
+                        'processing_started_at' => null,
+                        'next_retry_at' => null,
+                        'metadata' => array_merge((array) $locked->metadata, [
+                            'reconciliation_required' => true,
+                            'reconciliation_reason' => 'Processing recovery limit reached while the provider outcome remained unconfirmed.',
+                            'processing_recovery_exhausted_at' => now()->toISOString(),
+                        ]),
+                    ])->save();
+
+                    return $locked->refresh();
+                }
+
                 throw new InvalidSubscriptionTransition('The maximum number of processing recoveries has been reached for this attempt.');
             }
 

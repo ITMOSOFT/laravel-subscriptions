@@ -2,11 +2,22 @@
 
 All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 
-## [1.4.1] - Unreleased
+## [Unreleased]
+
+### Fixed
+- Move an expired `processing` billing attempt to `review_required` when its configured processing-recovery limit has been exhausted.
+- Preserve the existing attempt idempotency key and Payments ledger reference during stale-lease recovery.
+- Prevent the payment collector from being invoked again after an exhausted recovery lease, because the provider outcome may be unknown.
+
+### Tests
+- Cover rejection of a second worker while a processing lease is active.
+- Cover recovery of an expired processing lease using the existing billing attempt.
+- Cover exhausted lease recovery moving to manual reconciliation without another provider call.
+
+## [1.4.2] - 2026-12-15
 
 ### Fixed
 - Corrected the fake PaymentIntent identifier in the Stripe webhook integration test to conform to the existing handler's `pi_` plus alphanumeric ID validation. No production code change.
-
 
 ### Added
 - Dedicated Stripe SetupIntent and saved-payment-method integration tests.
@@ -27,6 +38,11 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 - No new database migration.
 - No breaking change to the `PaymentGateway` or `SubscriptionPaymentCollector` contracts.
 
+## [1.4.1] - 2026-12-07
+
+### Fixed
+- Corrected subscription billing integration test fixtures and Stripe webhook fake identifiers.
+
 ## [1.4.0] - 2026-12-07
 
 ### Added
@@ -37,7 +53,6 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 - Listing of Stripe card PaymentMethods attached to the subscription customer.
 - Removal of the currently saved PaymentMethod after server-side customer ownership verification.
 - Verified handling of `setup_intent.succeeded` and `setup_intent.setup_failed`.
-- Server-side PaymentMethod retrieval before saving the payment-method reference.
 - Duplicate event protection through the existing subscription billing webhook inbox.
 - `StripeSetupResult` DTO for SetupIntent creation results.
 
@@ -100,7 +115,7 @@ All notable changes to `itmosoft/laravel-subscriptions` are documented here.
 - Definitive failures support retries with fresh provider idempotency keys.
 - Uncertain provider outcomes reuse the original idempotency key.
 - Amount/currency mismatches and missing ledger references require manual review.
-- Existing ledger records are reused when recovering uncertain payment outcomes.
+- Existing ledger records are reused when recovering uncertain provider outcomes.
 - Direct renewal without a successful billing attempt is blocked.
 
 ### Compatibility

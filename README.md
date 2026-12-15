@@ -90,6 +90,12 @@ $retry = $billing->collect($retry);
 
 The application remains responsible for scheduling due subscriptions, dispatching collection jobs, and deciding how to notify customers. Automatic scheduler registration and dunning communications are not provided.
 
+### Processing leases and recovery
+
+A collection attempt is claimed transactionally and receives a processing lease. A second worker cannot collect the same attempt while that lease is active. Once the lease expires, a worker may reclaim the same attempt; it must retain the existing provider idempotency key and local Payments ledger reference so an uncertain provider request is not turned into a new charge.
+
+The configured `subscriptions.billing.max_attempts` value also bounds processing recoveries for an individual attempt. If the lease expires after that limit has been reached, the attempt is moved to `review_required`, with `failure_code=processing_recovery_limit_reached` and reconciliation metadata. The collector is not called again. This is intentional: the provider outcome may be unknown, so an operator must reconcile the existing provider/payment record before taking further action. Do not create a new billing attempt merely to bypass this state.
+
 ### Currency precision limitation
 
 The current Payments ledger stores major-unit amounts to two decimal places. Recurring Stripe collection is therefore blocked for currencies with more than two fraction digits rather than silently rounding them. Zero- and two-decimal currencies are supported by this collector.

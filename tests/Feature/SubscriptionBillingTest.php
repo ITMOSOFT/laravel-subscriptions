@@ -151,4 +151,86 @@ class SubscriptionBillingTest extends TestCase
         $this->assertSame($first->id, $second->id);
         $this->assertDatabaseCount('itmosoft_subscription_billing_webhook_events', 1);
     }
+
+    public function test_active_processing_lease_rejects_a_second_worker(): void
+    {
+        $subscription = $this->dueSubscription();
+        $attempt = app(SubscriptionBillingManager::class)->createAttempt($subscription, 'active-lease-key');
+        $attempt->forceFill([
+            'status' => 'processing',
+            'attempt_count' => 1,
+            'processing_started_at' => now()->subMinutes(2),
+        ])->save();
+
+        $this->expectException(InvalidSubscriptionTransition::class);
+        app(SubscriptionBillingManager::class)->collect($attempt->fresh());
+    }
+
+    public function test_expired_processing_lease_is_reclaimed_using_the_existing_attempt(): void
+    {
+        $subscription = $this->dueSubscription();
+        $attempt = app(SubscriptionBillingManager::class)->createAttempt($subscription, 'stale-lease-key');
+        $attempt->forceFill([
+            'status' => 'processing',
+            'attempt_count' => 1,
+            'processing_started_at' => now()->subMinutes(20),
+            'metadata' => ['payments_ledger_id' => 77],
+        ])->save();
+
+        $collectedAttemptId = null;
+        app()->bind(SubscriptionPaymentCollector::class, function () use (&$collectedAttemptId) {
+            return new class($collectedAttemptId) implements SubscriptionPaymentCollector {
+                public function __construct(private mixed &$capturedAttemptId) {}
+                public function collect(Subscription $subscription, SubscriptionBillingAttempt $attempt, array $context = []): BillingResult
+                {
+                    $this->capturedAttemptId = $attempt->getKey();
+                    return new BillingResult(false, 'requires_action', $attempt->amount_minor, $attempt->currency,
+                        failureCode: 'outcome_unconfirmed', message: 'Provider outcome remains unconfirmed.');
+                }
+            };
+        });
+
+        $result = app(SubscriptionBillingManager::class)->collect($attempt->fresh());
+
+        $this->assertSame($attempt->getKey(), $collectedAttemptId);
+        $this->assertSame('review_required', $result->status);
+        $this->assertSame(2, $result->attempt_count);
+        $this->assertSame(77, $result->metadata['payments_ledger_id']);
+    }
+
+    public function test_exhausted_expired_processing_lease_moves_to_review_without_calling_provider(): void
+    {
+        config()->set('subscriptions.billing.max_attempts', 2);
+        $subscription = $this->dueSubscription();
+        $attempt = app(SubscriptionBillingManager::class)->createAttempt($subscription, 'exhausted-lease-key');
+        $attempt->forceFill([
+            'status' => 'processing',
+            'attempt_count' => 2,
+            'processing_started_at' => now()->subMinutes(20),
+            'metadata' => ['payments_ledger_id' => 88, 'retry_same_key' => true],
+        ])->save();
+
+        $collectorCalled = false;
+        app()->bind(SubscriptionPaymentCollector::class, function () use (&$collectorCalled) {
+            return new class($collectorCalled) implements SubscriptionPaymentCollector {
+                public function __construct(private mixed &$called) {}
+                public function collect(Subscription $subscription, SubscriptionBillingAttempt $attempt, array $context = []): BillingResult
+                {
+                    $this->called = true;
+                    return new BillingResult(true, 'succeeded', $attempt->amount_minor, $attempt->currency, 'payments:unexpected');
+                }
+            };
+        });
+
+        $result = app(SubscriptionBillingManager::class)->collect($attempt->fresh());
+
+        $this->assertFalse($collectorCalled);
+        $this->assertSame('review_required', $result->status);
+        $this->assertSame('processing_recovery_limit_reached', $result->failure_code);
+        $this->assertNull($result->processing_started_at);
+        $this->assertNull($result->next_retry_at);
+        $this->assertTrue($result->metadata['reconciliation_required']);
+        $this->assertArrayHasKey('processing_recovery_exhausted_at', $result->metadata);
+        $this->assertSame(88, $result->metadata['payments_ledger_id']);
+    }
 }
